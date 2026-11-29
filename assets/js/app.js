@@ -9,6 +9,7 @@
   let timer=null;
   let saleCart=[];
   let posProducts=[];
+  let posWholesale=[];
   let posMethods=[];
   let posCustomers=[];
   let posRecentSales=[];
@@ -295,7 +296,8 @@
     return {subtotal,shipping,discount,adjustment,total:Math.max(0,base+adjustment),method};
   }
   async function renderSell(){
-    const [cats,products,methods,customers,recent,pendingQuick]=await Promise.all([DB.categories(),DB.products('','','all'),DB.paymentMethods(),DB.customers(''),DB.recentSales(400),DB.pendingQuickSales()]);
+    const [cats,products,methods,customers,recent,pendingQuick,wholesale]=await Promise.all([DB.categories(),DB.products('','','all'),DB.paymentMethods(),DB.customers(''),DB.recentSales(400),DB.pendingQuickSales(),DB.wholesaleData()]);
+    posWholesale=wholesale.rows||[];
     posProducts=products;posMethods=methods;posCustomers=customers;posRecentSales=recent;posQuickPending=pendingQuick;
     const currentCustomer=$('#posCustomer')?.value||'';
     const currentMethod=$('#posPayment')?.value||methods[0]?.id||'';
@@ -394,20 +396,46 @@
     renderCart();
     const launcher=$('#cartToggle'); if(launcher){launcher.classList.remove('pulse');void launcher.offsetWidth;launcher.classList.add('pulse');setTimeout(()=>launcher.classList.remove('pulse'),420)}
   }
+  function saleWholesaleGroup(p){
+    const category=String(p.category||'').trim().toLowerCase();
+    if(category==='vapers'){
+      const name=String(p.name||'').trim().toLowerCase();
+      const brand=/^(elfbar|ignite|maskking|rabbeats)\b/.exec(name)?.[1];
+      return 'vapers:'+(brand||p.id);
+    }
+    return category||p.id;
+  }
+  function applySaleWholesale(){
+    const groups=new Map();
+    for(const item of saleCart){
+      const p=posProducts.find(p=>p.id===item.productId);if(!p)continue;
+      const key=saleWholesaleGroup(p);groups.set(key,(groups.get(key)||0)+item.qty);
+    }
+    for(const item of saleCart){
+      const p=posProducts.find(p=>p.id===item.productId),v=p?.variants.find(v=>v.id===item.variantId);if(!v)continue;
+      const qty=groups.get(saleWholesaleGroup(p))||0;
+      const tier=qty>=36?36:qty>=12?12:qty>=6?6:0;
+      const row=posWholesale.find(r=>r.variant_id===item.variantId);
+      const price=Number(row?.['wholesale_'+tier+'_ars']);
+      item.wholesaleTier=tier&&price>0&&price<Number(v.price_ars)?tier:0;
+      if(!item.manualPrice)item.price=item.wholesaleTier?price:Number(v.price_ars||0);
+    }
+  }
   function renderCart(){
+    applySaleWholesale();
     const el=$('#cartItems'); if(!el)return;
     const itemCount=saleCart.reduce((a,x)=>a+x.qty,0);
     if($('#cartCount')) $('#cartCount').textContent=itemCount;
     if($('#cartLauncherCount')) $('#cartLauncherCount').textContent=itemCount;
     if($('#cartLauncherLabel')) $('#cartLauncherLabel').textContent=itemCount?`${itemCount} ${itemCount===1?'unidad':'unidades'}`:'Venta vacía';
-    el.innerHTML=saleCart.length?saleCart.map(x=>`<article class="cart-product" data-cart="${x.variantId}"><div class="cart-product-media">${x.image?`<img src="${esc(x.image)}" alt="${esc(x.name)}">`:'<span>IB</span>'}</div><div class="cart-product-main"><div class="cart-product-title"><div><b>${esc(x.name)}</b><small>${esc(x.variant||'Única')}${x.sku?` · ${esc(x.sku)}`:''}</small></div><button class="cart-remove" type="button" title="Eliminar producto">Eliminar</button></div><div class="cart-product-actions"><div class="cart-controls"><button class="cart-minus" type="button">−</button><input class="cart-qty" type="number" min="1" max="${x.available}" value="${x.qty}"><button class="cart-plus" type="button">+</button></div><label class="cart-unit-label"><span>Precio unitario</span><input class="cart-unit-price" type="number" min="0" step="100" value="${x.price}"></label><div class="cart-line-total"><small>Total</small><b>${money(x.price*x.qty)}</b></div></div></div></article>`).join(''):'<div class="empty compact-empty">Agregá productos y abrí el carrito cuando quieras finalizar.</div>';
+    el.innerHTML=saleCart.length?saleCart.map(x=>`<article class="cart-product" data-cart="${x.variantId}"><div class="cart-product-media">${x.image?`<img src="${esc(x.image)}" alt="${esc(x.name)}">`:'<span>IB</span>'}</div><div class="cart-product-main"><div class="cart-product-title"><div><b>${esc(x.name)}</b><small>${esc(x.variant||'Única')}${x.sku?` · ${esc(x.sku)}`:''}</small></div><button class="cart-remove" type="button" title="Eliminar producto">Eliminar</button></div><div class="cart-product-actions"><div class="cart-controls"><button class="cart-minus" type="button">−</button><input class="cart-qty" type="number" min="1" max="${x.available}" value="${x.qty}"><button class="cart-plus" type="button">+</button></div><label class="cart-unit-label"><span>Precio unitario ${x.manualPrice?'· Manual':x.wholesaleTier?'· Mayorista x'+x.wholesaleTier:''}</span><input class="cart-unit-price" type="number" min="0" step="100" value="${x.price}"></label><div class="cart-line-total"><small>Total</small><b>${money(x.price*x.qty)}</b></div></div></div></article>`).join(''):'<div class="empty compact-empty">Agregá productos y abrí el carrito cuando quieras finalizar.</div>';
     el.querySelectorAll('[data-cart]').forEach(row=>{
       const item=saleCart.find(x=>x.variantId===row.dataset.cart);
       row.querySelector('.cart-minus').addEventListener('click',()=>{if(item.qty>1)item.qty--;else saleCart=saleCart.filter(x=>x!==item);renderCart()});
       row.querySelector('.cart-plus').addEventListener('click',()=>{if(item.qty<item.available)item.qty++;else alert('No hay más stock disponible');renderCart()});
       row.querySelector('.cart-remove').addEventListener('click',()=>{saleCart=saleCart.filter(x=>x!==item);renderCart()});
       row.querySelector('.cart-qty').addEventListener('change',e=>{let n=Math.max(1,Math.min(item.available,Number(e.target.value||1)));item.qty=n;renderCart()});
-      row.querySelector('.cart-unit-price').addEventListener('change',e=>{item.price=Math.max(0,Number(e.target.value||0));renderCart()});
+      row.querySelector('.cart-unit-price').addEventListener('change',e=>{item.manualPrice=true;item.price=Math.max(0,Number(e.target.value||0));renderCart()});
     });
     renderCartTotals();
   }
