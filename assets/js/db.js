@@ -657,8 +657,8 @@
     async linkSettlementSale(settlementId,saleId){ const r=await db.rpc('importb2b_link_settlement_to_sale',{p_settlement_id:settlementId,p_sale_id:saleId});assert(r);return r.data; },
     async linkReceivableSale(receivableId,saleId){ const r=await db.rpc('importb2b_link_receivable_to_sale',{p_receivable_id:receivableId,p_sale_id:saleId});assert(r);return r.data; },
     async assignMovementHolder(movementId,holder){ const r=await db.rpc('importb2b_assign_movement_holder',{p_movement_id:movementId,p_holder:holder});assert(r);return r.data; },
-    async reconcileFinanceBalance(method,holder,targetBalance){
-      const r=await db.rpc('importb2b_reconcile_finance_balance',{p_method:method,p_holder:holder,p_target_balance:Number(targetBalance)});
+    async reconcileFinanceBalance(method,holder,targetBalance,comment){
+      const r=await db.rpc('importb2b_reconcile_finance_commented',{p_method:method,p_holder:holder,p_target_balance:Number(targetBalance),p_comment:comment});
       assert(r);return r.data;
     },
     async pushPublicKey(){
