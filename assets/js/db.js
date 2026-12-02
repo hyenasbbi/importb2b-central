@@ -375,11 +375,12 @@
     },
     async purchasePaymentStatus(orderId){const r=await db.from('importb2b_purchase_payment_status').select('*').eq('order_id',Number(orderId)).single();assert(r);return r.data;},
     async registerPurchasePayment(orderId,amount,method,holder,requestId){ const r=await db.rpc('importb2b_register_purchase_payment_safe',{p_order_id:Number(orderId),p_amount_ars:Number(amount),p_method:method,p_holder:holder,p_request_id:requestId});assert(r);return r.data; },
-    async createExpense(payload){ const r=await db.rpc('importb2b_create_expense',{p_date:payload.date,p_type:payload.type,p_provider:payload.provider||null,p_description:payload.description||null,p_amount_ars:Number(payload.amountArs||0),p_amount_usd:payload.amountUsd==null?null:Number(payload.amountUsd),p_dollar_rate:payload.dollarRate==null?null:Number(payload.dollarRate),p_order_id:payload.orderId?Number(payload.orderId):null,p_product_id:payload.productId||null,p_payment_method:payload.paymentMethod||null,p_holder:payload.holder||null});assert(r);return r.data; },
+    async createExpense(payload){ if(payload.payments){const r=await db.rpc('importb2b_create_split_expense',{p_payload:payload,p_splits:payload.payments,p_request_id:payload.requestId});assert(r);return r.data;} const r=await db.rpc('importb2b_create_expense',{p_date:payload.date,p_type:payload.type,p_provider:payload.provider||null,p_description:payload.description||null,p_amount_ars:Number(payload.amountArs||0),p_amount_usd:payload.amountUsd==null?null:Number(payload.amountUsd),p_dollar_rate:payload.dollarRate==null?null:Number(payload.dollarRate),p_order_id:payload.orderId?Number(payload.orderId):null,p_product_id:payload.productId||null,p_payment_method:payload.paymentMethod||null,p_holder:payload.holder||null});assert(r);return r.data; },
     async linkedExpenses(orderIds){if(!orderIds.length)return [];const r=await db.from('importb2b_expenses').select('*').in('order_id',orderIds);assert(r);return r.data||[];},
     async expenses(){ const r=await db.from('importb2b_expenses').select('*').order('expense_date',{ascending:false}).order('id',{ascending:false}).limit(500);assert(r);return r.data||[]; },
     async deleteExpense(id){
       const e=await db.from('importb2b_expenses').select('*').eq('id',Number(id)).single();assert(e);
+      if(e.data.payment_splits){const r=await db.rpc('importb2b_delete_split_expense',{p_id:Number(id)});assert(r);return true;}
       if(e.data.finance_movement_id){ try{await this.deleteManualMovement(e.data.finance_movement_id)}catch(err){throw new Error('No se pudo revertir el movimiento financiero: '+err.message)} }
       const r=await db.from('importb2b_expenses').delete().eq('id',Number(id));assert(r);return true;
     },
