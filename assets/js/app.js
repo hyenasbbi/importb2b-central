@@ -25,6 +25,7 @@
   let financeCache=null;
   let webOrderStatusFilter='pending';
   let operationsTab='purchases';
+  let expenseMonthFilter=null;
   let financeSearch='';
   let financeKind='all';
   let financeMethod='all';
@@ -1359,6 +1360,7 @@ El stock y el historial se conservan.`))return;
     document.querySelectorAll('.open-web-order').forEach(b=>b.addEventListener('click',()=>openWebOrder(b.dataset.id)));
     $('#webOpsStatus')?.addEventListener('change',e=>{webOrderStatusFilter=e.target.value;renderOrders()});
     $('#newExpense')?.addEventListener('click',()=>openNewExpense(rows));
+    document.querySelectorAll('[data-expense-month]').forEach(b=>b.addEventListener('click',()=>{expenseMonthFilter=b.dataset.expenseMonth;renderOrders()}));
     document.querySelectorAll('.delete-expense').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('¿Eliminar este gasto? Si generó un movimiento financiero también se revertirá.'))return;try{await DB.deleteExpense(b.dataset.id);await renderOrders()}catch(e){alert(e.message)}}));
     $('#addTracking')?.addEventListener('click',()=>openAddTracking(null,rows));
     document.querySelectorAll('.tracking-refresh').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;try{await DB.refreshShipment(b.dataset.id);await renderOrders()}catch(e){alert(e.message);b.disabled=false}}));
@@ -1468,9 +1470,23 @@ El stock y el historial se conservan.`))return;
       <div class="tracking-grid">${shipments.map(s=>{const o=omap.get(Number(s.order_id)),meta=trackingStatusMeta(s.normalized_status,s.sync_error),evs=events.filter(e=>Number(e.shipment_id)===Number(s.id)).slice(0,15);return`<article class="card tracking-card ${s.normalized_status==='READY_FOR_PICKUP'&&!s.is_received?'ready':''}"><div class="tracking-card-head"><div><span class="eyebrow">${o?`PEDIDO #${esc(o.order_number)}`:'SEGUIMIENTO'}</span><h3>${esc(s.carrier_name||'Vía Cargo')}</h3><small>Guía ${esc(s.tracking_number||'')}</small></div><span class="pill ${meta.cls}">${meta.label}</span></div><div class="tracking-last">${s.latest_checkpoint_description?`<b>${esc(s.latest_checkpoint_description)}</b>`:'<b>Sin movimientos informados</b>'}${s.latest_checkpoint_location?`<span>📍 ${esc(s.latest_checkpoint_location)}</span>`:''}<small>${s.latest_checkpoint_at?safeDate(s.latest_checkpoint_at):'Todavía sin fecha de evento'}${s.last_sync_at?` · sync ${safeDate(s.last_sync_at)}`:''}</small>${s.sync_error?`<small class="error">${esc(s.sync_error)}</small>`:''}</div><div class="tracking-actions">${!s.tracking_registered?`<button class="btn tiny ghost tracking-register" data-id="${s.id}">Registrar 17TRACK</button>`:''}${!s.is_received?`<button class="btn tiny ghost tracking-refresh" data-id="${s.id}">↻ Actualizar</button>`:''}${s.normalized_status==='READY_FOR_PICKUP'&&!s.is_received?`<button class="btn tiny good tracking-picked" data-id="${s.id}">✓ Marcar retirado</button>`:''}<button class="btn tiny ghost tracking-history-btn" data-id="${s.id}">Historial</button><button class="btn tiny danger-btn tracking-delete" data-id="${s.id}">Eliminar</button></div><div id="trackingHistory_${s.id}" class="tracking-history hidden">${evs.map(e=>`<div class="tracking-event"><i></i><span><b>${esc(e.description_original||trackingStatusMeta(e.normalized_status).label)}</b><small>${esc(e.location_original||'')}${e.event_datetime?` · ${safeDate(e.event_datetime)}`:''}</small></span></div>`).join('')||'<div class="empty">Todavía no hay eventos guardados.</div>'}</div></article>`}).join('')||'<div class="card empty">No hay seguimientos registrados.</div>'}</div>`;
   }
 
+  function expenseMonthKey(value){
+    if(/^\d{4}-\d{2}-\d{2}$/.test(String(value)))return String(value).slice(0,7);
+    const date=new Date(value);if(!value||!Number.isFinite(date.getTime()))return 'unknown';
+    const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit'}).formatToParts(date);
+    return parts.find(p=>p.type==='year').value+'-'+parts.find(p=>p.type==='month').value;
+  }
+  function expenseMonthLabel(key){return key==='unknown'?'Sin fecha válida':new Intl.DateTimeFormat('es-AR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-15T12:00:00Z'));}
   function renderExpensesSection(expenses,orders){
-    const omap=new Map(orders.map(o=>[Number(o.id),o])),total=(expenses||[]).reduce((a,x)=>a+Number(x.amount_ars||0),0);
-    return `<div class="operations-actionbar"><button id="newExpense" class="btn primary">+ Registrar gasto</button></div><div class="expense-summary"><div class="card"><small>Total gastos registrados</small><b>${money(total)}</b></div><div class="card"><small>Registros</small><b>${number(expenses?.length||0)}</b></div></div><div class="expense-list">${(expenses||[]).map(e=>{const o=omap.get(Number(e.order_id));return`<article class="card expense-row"><div><span class="eyebrow">${esc(e.expense_type||'GASTO')}</span><b>${esc(e.description||e.provider||'Sin detalle')}</b><small>${safeDate(e.expense_date)}${e.provider?` · ${esc(e.provider)}`:''}${o?` · Pedido #${esc(o.order_number)}`:''}</small></div><div class="expense-row-side"><strong>${money(e.amount_ars)}</strong>${e.payment_splits?.length?e.payment_splits.map(x=>`<small>${esc(x.method)} · ${esc(x.holder)}: ${money(x.amount)}</small>`).join(''):e.payment_method?`<small>${esc(e.payment_method)} · ${esc(e.holder||'')}</small>`:'<small>Sin impacto financiero</small>'}<button class="btn tiny danger-btn delete-expense" data-id="${e.id}">Eliminar</button></div></article>`}).join('')||'<div class="card empty">No hay gastos registrados.</div>'}</div>`;
+    const all=expenses||[],current=expenseMonthKey(new Date()),selected=expenseMonthFilter||current;
+    const months=[...new Set([current,...all.map(e=>expenseMonthKey(e.expense_date))])].sort().reverse();
+    const sum=rows=>rows.reduce((a,x)=>a+Math.round(Number(x.amount_ars||0)*100),0)/100;
+    const filtered=selected==='all'?all:all.filter(e=>expenseMonthKey(e.expense_date)===selected);
+    const omap=new Map(orders.map(o=>[Number(o.id),o]));
+    return `<div class="operations-actionbar"><button id="newExpense" class="btn primary">+ Registrar gasto</button></div>
+      <div class="expense-summary"><div class="card"><small>Mes actual · ${esc(expenseMonthLabel(current))}</small><b>${money(sum(all.filter(e=>expenseMonthKey(e.expense_date)===current)))}</b></div><div class="card"><small>Total histórico de gastos</small><b>${money(sum(all))}</b></div></div>
+      <section class="card"><h3>Gastos por mes</h3><div class="operation-tabs" style="flex-wrap:wrap" aria-label="Filtrar gastos por mes"><button data-expense-month="all" class="${selected==='all'?'active':''}" aria-pressed="${selected==='all'}">Todos los meses</button>${months.map(month=>{const rows=all.filter(e=>expenseMonthKey(e.expense_date)===month);return `<button data-expense-month="${month}" class="${selected===month?'active':''}" aria-pressed="${selected===month}">${esc(expenseMonthLabel(month))}${month===current?' · Mes actual':''}<br>${money(sum(rows))} · ${rows.length} registros</button>`}).join('')}</div></section>
+      <div class="expense-summary"><div class="card"><small>${selected==='all'?'Todos los meses':esc(expenseMonthLabel(selected))}</small><b>${money(sum(filtered))}</b></div><div class="card"><small>Registros del período</small><b>${number(filtered.length)}</b></div></div><div class="expense-list">${filtered.map(e=>{const o=omap.get(Number(e.order_id));return`<article class="card expense-row"><div><span class="eyebrow">${esc(e.expense_type||'GASTO')}</span><b>${esc(e.description||e.provider||'Sin detalle')}</b><small>${safeDate(e.expense_date)}${e.provider?` · ${esc(e.provider)}`:''}${o?` · Pedido #${esc(o.order_number)}`:''}</small></div><div class="expense-row-side"><strong>${money(e.amount_ars)}</strong>${e.payment_splits?.length?e.payment_splits.map(x=>`<small>${esc(x.method)} · ${esc(x.holder)}: ${money(x.amount)}</small>`).join(''):e.payment_method?`<small>${esc(e.payment_method)} · ${esc(e.holder||'')}</small>`:'<small>Sin impacto financiero</small>'}<button class="btn tiny danger-btn delete-expense" data-id="${e.id}">Eliminar</button></div></article>`}).join('')||'<div class="card empty">No hay gastos registrados en este período.</div>'}</div>`;
   }
 
   async function openNewPurchaseOrder(){
