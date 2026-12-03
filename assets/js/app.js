@@ -1920,7 +1920,7 @@ El stock y el historial se conservan.`))return;
       <div id="bulkDiscountPanel"></div>
       <section class="card catalog-design-editor">
         <div class="section-title"><div><span class="eyebrow">DISEÑO DE LA TIENDA</span><h3>Editor de portada y secciones</h3><p class="muted">Guardá un borrador, revisá la vista previa y publicá cuando esté listo. Los cambios del borrador no se muestran al público.</p></div><span class="pill blue">Revisión ${Number(cfg.design_revision||0)}</span></div>
-        <div class="catalog-design-grid">
+        <div class="modal-actions"><button id="resetCatalogCampaign" class="btn danger-btn">Quitar campaña y usar portada neutra</button></div><p class="muted">Retira imágenes y textos promocionales de la portada publicada. Los precios se administran en Promociones.</p><div class="catalog-design-grid">
           <label>Texto superior<input id="designEyebrow" maxlength="60" value="${esc(hero.eyebrow||'IMPORTB2B · IMPORTADOS')}"></label>
           <label>Titular<input id="designTitle" maxlength="100" value="${esc(hero.title||'')}" placeholder="Ej. Encontrá tus próximos favoritos"></label>
           <label class="design-wide">Descripción<textarea id="designSubtitle" rows="2" maxlength="220" placeholder="Una frase breve para acompañar la portada">${esc(hero.subtitle||'')}</textarea></label>
@@ -1937,7 +1937,7 @@ El stock y el historial se conservan.`))return;
           <label>Imagen para celular (URL)<input id="designMobileUrl" value="${esc(hero.mobileImage||'')}" placeholder="Opcional: usa la de computadora si queda vacío"></label>
           <label>Subir portada para celular<input id="designMobileFile" type="file" accept="image/jpeg,image/png,image/webp,image/avif"></label>
         </div>
-        <div id="designUploadStatus" class="muted" aria-live="polite">Formatos admitidos: JPG, PNG, WebP y AVIF. Se optimizan al subir.</div>
+        <div class="modal-actions"><button id="removeDesktopCover" class="btn ghost">Quitar imagen de computadora</button><button id="removeMobileCover" class="btn ghost">Quitar imagen de celular</button></div><div id="designUploadStatus" class="muted" aria-live="polite">Formatos admitidos: JPG, PNG, WebP y AVIF. Se optimizan al subir.</div>
         <div class="catalog-design-preview-wrap"><span class="eyebrow">VISTA PREVIA DE PORTADA</span><div id="designPreview" class="catalog-design-preview">
           <img id="designPreviewImage" src="${esc(hero.mobileImage||hero.desktopImage||'')}" alt="" ${hero.mobileImage||hero.desktopImage?'':'hidden'}>
           <div><small id="designPreviewEyebrow">${esc(hero.eyebrow||'IMPORTB2B · IMPORTADOS')}</small><b id="designPreviewTitle">${esc(hero.title||'Tu próxima compra empieza acá')}</b><span id="designPreviewSubtitle">${esc(hero.subtitle||'La portada se actualiza con tu borrador')}</span><strong id="designPreviewCta">${esc(hero.ctaLabel||'Ver catálogo')} →</strong></div>
@@ -1974,6 +1974,13 @@ El stock y el historial se conservan.`))return;
       try{const url=await DB.uploadCatalogDesignImage(file,slot);$('#'+urlId).value=url;preview();status.textContent='Imagen cargada correctamente. Guardá el borrador o publicá el diseño.'}
       catch(e){status.textContent=e.message;alert(e.message)}
       finally{input.disabled=false}
+    };
+    [['removeDesktopCover','designDesktopUrl','designDesktopFile'],['removeMobileCover','designMobileUrl','designMobileFile']].forEach(([button,url,file])=>$('#'+button).onclick=()=>{$('#'+url).value='';$('#'+file).value='';preview();$('#designUploadStatus').textContent='Imagen retirada del borrador. Publicá el diseño para aplicar el cambio.';});
+    $('#resetCatalogCampaign').onclick=async()=>{
+      if(!confirm('¿Quitar las imágenes y textos de la campaña publicada y reemplazarlos por una portada neutra?'))return;
+      const b=$('#resetCatalogCampaign');b.disabled=true;
+      const neutral={eyebrow:'IMPORTB2B · IMPORTADOS',title:'Descubrí IMPORTB2B',subtitle:'Explorá el catálogo y encontrá lo que buscás',ctaLabel:'Ver catálogo',ctaTarget:'all',desktopImage:'',mobileImage:''};
+      try{await DB.saveCatalogSettings({design_draft:{...draft,hero:neutral},design_published:{...(cfg.design_published||{}),hero:neutral},design_revision:Number(cfg.design_revision||0)+1,design_published_at:new Date().toISOString()});await renderCatalogAdmin();alert('Campaña retirada. La portada neutra ya está publicada.');}catch(e){alert(e.message);b.disabled=false;}
     };
     $('#designDesktopFile').addEventListener('change',()=>upload('designDesktopFile','desktop','designDesktopUrl'));
     $('#designMobileFile').addEventListener('change',()=>upload('designMobileFile','mobile','designMobileUrl'));

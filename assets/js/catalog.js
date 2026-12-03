@@ -77,7 +77,7 @@
     $('#storeTitle').textContent=j.settings.title||'IMPORTB2B';
     $('#storeSubtitle').textContent=j.settings.subtitle||'Catálogo online';
     document.title=`${j.settings.title||'IMPORTB2B'} · Catálogo`;
-    data.products=(j.products||[]).filter(p=>p.variants?.some(v=>v.in_stock&&Number(v.available||0)>0));
+    data.products=(j.products||[]).filter(p=>productMedia(p).some(url=>/^https?:\/\/\S+$/i.test(url))&&p.variants?.some(v=>v.in_stock&&Number(v.available||0)>0));
     const configured=Array.isArray(j.categories)?j.categories:null;
     const available=new Set(data.products.map(p=>p.category).filter(Boolean));
     const cats=configured
