@@ -693,12 +693,12 @@
     },
     async financeData(limit=400){
       const [m,s,r,q,a,sales]=await Promise.all([
-        db.from('movements').select('id,kind,amount,currency,payment_method,category,description,occurred_at,source_type,source_id,ars_equivalent,cash_holder,transfer_holder,usdt_holder,edited_at').order('occurred_at',{ascending:false}).limit(limit),
+        db.from('movements').select('id,kind,amount,currency,payment_method,category,description,occurred_at,source_type,source_id,ars_equivalent,cash_holder,transfer_holder,usdt_holder,edited_at,created_by').order('occurred_at',{ascending:false}).limit(limit),
         db.from('importb2b_settlement_control').select('*').order('expected_at',{ascending:true}).limit(200),
         db.from('importb2b_receivable_control').select('*').order('created_at',{ascending:false}).limit(200),
         db.from('quote_snapshots').select('buy_ars,sell_ars,source,captured_at').order('captured_at',{ascending:false}).limit(1),
         db.from('audit_log').select('id,entity_type,entity_id,action,actor_id,old_data,new_data,created_at').in('entity_type',['movement','settlement','receivable']).order('created_at',{ascending:false}).limit(100),
-        db.from('importb2b_sales').select('id,sale_code,total_ars,sold_at,customer_id,status,original_payment_method').order('sold_at',{ascending:false}).limit(250)
+        db.from('importb2b_sales').select('id,sale_code,total_ars,sold_at,customer_id,status,original_payment_method,created_by,seller_name,importb2b_sale_items(product_id,variant_id,original_item_name,quantity)').order('sold_at',{ascending:false}).limit(250)
       ]);[m,s,r,q,a,sales].forEach(assert);
       const movements=m.data||[], settlements=s.data||[], receivables=r.data||[];
       const balances={cash:0,transfer:0,usdt:0};let income=0,expense=0;
