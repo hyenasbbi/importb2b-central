@@ -1,0 +1,52 @@
+-- Integration checks on the configured Central database. All test rows are rolled back.
+begin;
+select set_config('request.jwt.claim.sub','9503c97f-e84e-467c-b22e-14745e6f62d9',true);
+set local role authenticated;
+do $$
+declare rid uuid; sid uuid; pid uuid; mid uuid; request uuid:=gen_random_uuid(); result jsonb; oid bigint; rows jsonb; bad jsonb; category text; n integer;
+begin
+ insert into public.receivables(client_name,total_amount,created_by) values('QA currency rollback',390000,auth.uid()) returning id into rid;
+ pid:=public.importb2b_collect_receivable_currency(rid,100,'usdt','nahuel',1500,request);
+ if (select pending_amount from public.receivables where id=rid)<>240000 then raise exception 'QA: incorrect ARS balance';end if;
+ select movement_id into mid from public.receivable_payments where id=pid;
+ if not exists(select 1 from public.movements where id=mid and currency='USDT' and amount=100 and quote_ars=1500 and ars_equivalent=150000 and usdt_holder='nahuel') then raise exception 'QA: missing USDT movement';end if;
+ if public.importb2b_collect_receivable_currency(rid,100,'usdt','nahuel',1500,request)<>pid then raise exception 'QA: retry not idempotent';end if;
+ if (select paid_amount from public.receivables where id=rid)<>150000 then raise exception 'QA: duplicate payment';end if;
+ begin perform public.importb2b_collect_receivable_currency(rid,200,'usdt','nahuel',1500,gen_random_uuid());raise exception 'QA: overpayment accepted';exception when raise_exception then if sqlerrm not like 'El equivalente%' then raise;end if;end;
+ begin perform public.importb2b_collect_receivable_currency(rid,10,'usdt','nahuel',0,gen_random_uuid());raise exception 'QA: zero rate accepted';exception when raise_exception then if sqlerrm not like 'Ingresá la cotización%' then raise;end if;end;
+ begin perform public.importb2b_collect_receivable_currency(rid,'NaN','usdt','nahuel',1500,gen_random_uuid());raise exception 'QA: NaN accepted';exception when raise_exception then if sqlerrm not like 'Ingresá un importe%' then raise;end if;end;
+ perform public.importb2b_collect_receivable_currency(rid,240000,'transferencia','esteban',null,gen_random_uuid());
+ if not exists(select 1 from public.receivables where id=rid and status='paid' and pending_amount=0) then raise exception 'QA: ARS balance not closed';end if;
+ insert into public.settlements(provider,description,gross_amount,fees_amount,created_by) values('otro','QA rollback',120000,20000,auth.uid()) returning id into sid;
+ result:=public.importb2b_settle_currency(sid,'usdt','nahuel',60,1600,100000,'QA comprobante');
+ mid:=(result->>'movement_id')::uuid;
+ if not exists(select 1 from public.movements where id=mid and amount=60 and currency='USDT' and ars_equivalent=96000) then raise exception 'QA: settlement currency wrong';end if;
+ if not exists(select 1 from public.settlements where id=sid and fees_amount=24000 and net_amount=96000 and status='settled') then raise exception 'QA: settlement fees wrong';end if;
+ begin perform public.importb2b_settle_currency(sid,'usdt','nahuel',60,1600,100000,'retry');raise exception 'QA: duplicate settlement accepted';exception when raise_exception then if sqlerrm not like 'Esta liquidación ya%' then raise;end if;end;
+ perform public.importb2b_adjust_settlement_net(sid,112000,96000,current_date,'QA adjust');
+ if not exists(select 1 from public.movements where id=mid and amount=70 and currency='USDT' and ars_equivalent=112000) then raise exception 'QA: adjustment corrupted native amount';end if;
+ select name into category from public.importb2b_categories where owner_id=auth.uid() and active limit 1;
+ result:=public.importb2b_create_purchase_order(current_date,1000,10,'USDT','QA rollback',null,jsonb_build_array(jsonb_build_object('product_name','QA currency '||gen_random_uuid(),'category',category,'quantity',2,'supplier_usdt',100),jsonb_build_object('product_name','QA currency '||gen_random_uuid(),'category',category,'quantity',1,'supplier_usdt',100)));
+ oid:=(result->>'order_id')::bigint;
+ request:=gen_random_uuid();
+ result:=public.importb2b_register_purchase_currency(oid,100,'usdt','esteban',request,1500);
+ if (result->>'amount_ars')::numeric<>150000 then raise exception 'QA: purchase used original rate';end if;
+ if (select registered_ars from public.importb2b_purchase_payment_status where order_id=oid)<>150000 then raise exception 'QA: purchase total wrong';end if;
+ result:=public.importb2b_register_purchase_currency(oid,100,'usdt','esteban',request,1500);
+ if (result->>'replayed')::boolean is distinct from true then raise exception 'QA: purchase not idempotent';end if;
+ begin perform public.importb2b_register_purchase_currency(oid,101,'usdt','esteban',gen_random_uuid(),1500);raise exception 'QA: purchase overpayment accepted';exception when raise_exception then if sqlerrm not like 'La mercadería ya%' then raise;end if;end;
+ select jsonb_agg(jsonb_build_object('allocation_id',a.id,'quantity',a.ordered_quantity-a.received_quantity,'price',200000) order by a.id) into rows from public.importb2b_order_item_allocations a join public.importb2b_order_items i on i.id=a.order_item_id where i.order_id=oid;
+ bad:=jsonb_set(rows,'{1,price}','0');
+ begin perform public.importb2b_receive_order_batch(oid,bad);raise exception 'QA: invalid price accepted';exception when raise_exception then if sqlerrm not like 'Ingresá un precio válido%' then raise;end if;end;
+ if exists(select 1 from public.importb2b_order_items where order_id=oid and received_quantity>0) then raise exception 'QA: partially committed batch';end if;
+ -- Test the shared staff account, without changing product ownership.
+ perform set_config('request.jwt.claim.sub','ff1ccd91-3b9a-4c37-bf19-dd28adabbb39',true);
+ result:=public.importb2b_receive_order_batch(oid,rows);
+ if (result->>'received')::numeric<>3 or result->>'order_status'<>'received' then raise exception 'QA: incomplete batch';end if;
+ if exists(select 1 from public.importb2b_order_items i join public.importb2b_products p on p.id=i.product_id where i.order_id=oid and p.new_arrival is not true) then raise exception 'QA: new arrivals not marked';end if;
+ begin perform public.importb2b_receive_order_batch(oid,rows);raise exception 'QA: duplicate receipt accepted';exception when raise_exception then if sqlerrm not like 'La recepción cambió%' then raise;end if;end;
+ select count(*) into n from public.importb2b_inventory_movements m join public.importb2b_order_item_allocations a on m.reference_id=a.id::text join public.importb2b_order_items i on i.id=a.order_item_id where i.order_id=oid and m.movement_type='purchase_receipt';
+ if n<>4 then raise exception 'QA: duplicate stock movements %',n;end if;
+end $$;
+rollback;
+select 'PASS: native currencies, exchange rates, payment retries, overpayment guards, shared batch receipt, rollback and duplicate stock protection' as result;

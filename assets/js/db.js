@@ -271,7 +271,11 @@
       const imap=new Map(); for(const i of items){ const arr=imap.get(i.order_id)||[]; arr.push({...i,allocations:amap.get(i.id)||[]}); imap.set(i.order_id,arr); }
       const sr=await db.from('importb2b_shipments').select('id,order_id,carrier_name,tracking_number,tracking_provider,tracking_registered,provider_global_status,normalized_status,latest_checkpoint_description,latest_checkpoint_location,latest_checkpoint_at,is_received,received_at,last_sync_at,sync_error').in('order_id',orderIds); assert(sr);
       const smap=new Map((sr.data||[]).map(x=>[x.order_id,x]));
-      return orders.map(o=>({...o,items:imap.get(o.id)||[],shipment:smap.get(o.id)||null}));
+      const expenses=await this.linkedExpenses(orderIds);
+      const movementIds=[...new Set(expenses.flatMap(e=>[e.finance_movement_id,...(e.payment_splits||[]).map(x=>x.movement_id)]).filter(Boolean))];
+      const paidMap=new Map();
+      for(let from=0;from<movementIds.length;from+=200){const r=await db.from('movements').select('id,kind,currency,amount,ars_equivalent,source_type').in('id',movementIds.slice(from,from+200));assert(r);(r.data||[]).forEach(m=>paidMap.set(m.id,m));}
+      return orders.map(o=>{let shipping=0,extras=0;const seen=new Set();for(const e of expenses.filter(e=>Number(e.order_id)===Number(o.id))){const ids=[...new Set([e.finance_movement_id,...(e.payment_splits||[]).map(x=>x.movement_id)].filter(Boolean))];for(const id of ids){const m=paidMap.get(id);if(!m||m.kind!=='expense'||seen.has(id))continue;seen.add(id);const amount=Number(m.ars_equivalent??(m.currency==='ARS'?m.amount:0));if(m.source_type!=='purchase_order')extras+=amount;if(String(e.expense_type||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')==='envio')shipping+=amount;}}return {...o,items:imap.get(o.id)||[],shipment:smap.get(o.id)||null,shipping_paid_ars:shipping,extra_paid_ars:extras};});
     },
     async orderProductOptions(){ return this.products('','','all'); },
     async correctPurchaseProduct(itemId,variant,payload){
@@ -279,6 +283,7 @@
     },
     async saveOrderAllocation(itemId,variantId,quantity){ const r=await db.rpc('importb2b_save_order_allocation',{p_item_id:Number(itemId),p_variant_id:variantId,p_ordered_quantity:Number(quantity)}); assert(r); return r.data; },
     async deleteOrderAllocation(allocationId){ const r=await db.rpc('importb2b_delete_order_allocation',{p_allocation_id:allocationId}); assert(r); },
+    async receiveOrderBatch(orderId,rows){const r=await db.rpc('importb2b_receive_order_batch',{p_order_id:Number(orderId),p_rows:rows});assert(r);return r.data;},
     async receiveWithPrice(id,quantity,price,note){const r=await db.rpc('importb2b_receive_with_price',{p_allocation_id:id,p_quantity:quantity,p_price:price,p_note:note});assert(r);return r.data;},
     async receiveOrderAllocation(allocationId,quantity,note=''){ const r=await db.rpc('importb2b_receive_order_allocation',{p_allocation_id:allocationId,p_receive_quantity:Number(quantity),p_note:note||null}); assert(r); return r.data; },
     async setOrderItemStockMode(itemId,active){ const r=await db.rpc('importb2b_set_order_item_stock_mode',{p_item_id:Number(itemId),p_active:Boolean(active)}); assert(r); return r.data; },
@@ -374,7 +379,7 @@
       });assert(r);return r.data;
     },
     async purchasePaymentStatus(orderId){const r=await db.from('importb2b_purchase_payment_status').select('*').eq('order_id',Number(orderId)).single();assert(r);return r.data;},
-    async registerPurchasePayment(orderId,amount,method,holder,requestId){ const r=await db.rpc('importb2b_register_purchase_payment_safe',{p_order_id:Number(orderId),p_amount_ars:Number(amount),p_method:method,p_holder:holder,p_request_id:requestId});assert(r);return r.data; },
+    async registerPurchasePayment(orderId,amount,method,holder,requestId,rate){ const r=await db.rpc('importb2b_register_purchase_currency',{p_order_id:Number(orderId),p_amount:Number(amount),p_method:method,p_holder:holder,p_request_id:requestId,p_rate:rate});assert(r);return r.data; },
     async createExpense(payload){ if(payload.payments){const r=await db.rpc('importb2b_create_split_expense',{p_payload:payload,p_splits:payload.payments,p_request_id:payload.requestId});assert(r);return r.data;} const r=await db.rpc('importb2b_create_expense',{p_date:payload.date,p_type:payload.type,p_provider:payload.provider||null,p_description:payload.description||null,p_amount_ars:Number(payload.amountArs||0),p_amount_usd:payload.amountUsd==null?null:Number(payload.amountUsd),p_dollar_rate:payload.dollarRate==null?null:Number(payload.dollarRate),p_order_id:payload.orderId?Number(payload.orderId):null,p_product_id:payload.productId||null,p_payment_method:payload.paymentMethod||null,p_holder:payload.holder||null});assert(r);return r.data; },
     async linkedExpenses(orderIds){if(!orderIds.length)return [];const r=await db.from('importb2b_expenses').select('*').in('order_id',orderIds);assert(r);return r.data||[];},
     async expenses(){ const rows=[];for(let from=0;;from+=500){const r=await db.from('importb2b_expenses').select('*').order('expense_date',{ascending:false}).order('id',{ascending:false}).range(from,from+499);assert(r);const page=r.data||[];rows.push(...page);if(page.length<500)return rows;} },
@@ -651,10 +656,10 @@
       });assert(r);return r.data;
     },
     async deleteManualMovement(id){ const r=await db.rpc('importb2b_delete_manual_movement',{p_movement_id:id});assert(r);return r.data; },
-    async settleFinanceItem(id,method,holder){ const r=await db.rpc('importb2b_settle_finance_item',{p_settlement_id:id,p_destination_method:method,p_holder:holder});assert(r);return r.data; },
+    async settleFinanceItem(id,method,holder,amount,rate,expectedNet,comment){ const r=await db.rpc('importb2b_settle_currency',{p_id:id,p_method:method,p_holder:holder,p_amount:amount,p_rate:rate,p_expected_net:expectedNet,p_comment:comment});assert(r);return r.data; },
     async deleteManualSettlement(id){ const r=await db.rpc('importb2b_delete_manual_settlement',{p_settlement_id:id});assert(r);return r.data; },
     async deleteManualReceivable(id){ const r=await db.rpc('importb2b_delete_manual_receivable',{p_receivable_id:id});assert(r);return r.data; },
-    async recordReceivablePayment(id,amount,method,holder){ const r=await db.rpc('record_receivable_payment_v2',{p_receivable_id:id,p_amount:Number(amount),p_payment_method:method,p_holder:holder});assert(r);return r.data; },
+    async recordReceivablePayment(id,amount,method,holder,rate,requestId){ const r=await db.rpc('importb2b_collect_receivable_currency',{p_id:id,p_amount:Number(amount),p_method:method,p_holder:holder,p_rate:rate,p_request_id:requestId});assert(r);return r.data; },
     async linkSettlementSale(settlementId,saleId){ const r=await db.rpc('importb2b_link_settlement_to_sale',{p_settlement_id:settlementId,p_sale_id:saleId});assert(r);return r.data; },
     async linkReceivableSale(receivableId,saleId){ const r=await db.rpc('importb2b_link_receivable_to_sale',{p_receivable_id:receivableId,p_sale_id:saleId});assert(r);return r.data; },
     async assignMovementHolder(movementId,holder){ const r=await db.rpc('importb2b_assign_movement_holder',{p_movement_id:movementId,p_holder:holder});assert(r);return r.data; },
@@ -693,7 +698,7 @@
     },
     async financeData(limit=400){
       const [m,s,r,q,a,sales]=await Promise.all([
-        db.from('movements').select('id,kind,amount,currency,payment_method,category,description,occurred_at,source_type,source_id,ars_equivalent,cash_holder,transfer_holder,usdt_holder,edited_at,created_by').order('occurred_at',{ascending:false}).limit(limit),
+        db.from('movements').select('id,kind,amount,currency,payment_method,category,description,occurred_at,source_type,source_id,ars_equivalent,quote_ars,cash_holder,transfer_holder,usdt_holder,edited_at,created_by').order('occurred_at',{ascending:false}).limit(limit),
         db.from('importb2b_settlement_control').select('*').order('expected_at',{ascending:true}).limit(200),
         db.from('importb2b_receivable_control').select('*').order('created_at',{ascending:false}).limit(200),
         db.from('quote_snapshots').select('buy_ars,sell_ars,source,captured_at').order('captured_at',{ascending:false}).limit(1),
@@ -701,6 +706,10 @@
         db.from('importb2b_sales').select('id,sale_code,total_ars,sold_at,customer_id,status,original_payment_method,created_by,seller_name,importb2b_sale_items(product_id,variant_id,original_item_name,quantity)').order('sold_at',{ascending:false}).limit(250)
       ]);[m,s,r,q,a,sales].forEach(assert);
       const movements=m.data||[], settlements=s.data||[], receivables=r.data||[];
+      const payoutMap=new Map(movements.map(x=>[x.id,x]));
+      const missing=settlements.map(x=>x.movement_id).filter(id=>id&&!payoutMap.has(id));
+      if(missing.length){const r=await db.from('movements').select('id,amount,currency,quote_ars,ars_equivalent,cash_holder,transfer_holder,usdt_holder').in('id',missing);assert(r);(r.data||[]).forEach(x=>payoutMap.set(x.id,x));}
+      settlements.forEach(x=>{x.payout=payoutMap.get(x.movement_id)||null;});
       const balances={cash:0,transfer:0,usdt:0};let income=0,expense=0;
       for(const x of movements){
         const sign=x.kind==='income'?1:-1;
