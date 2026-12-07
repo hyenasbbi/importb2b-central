@@ -659,7 +659,7 @@
     async settleFinanceItem(id,method,holder,amount,rate,expectedNet,comment){ const r=await db.rpc('importb2b_settle_currency',{p_id:id,p_method:method,p_holder:holder,p_amount:amount,p_rate:rate,p_expected_net:expectedNet,p_comment:comment});assert(r);return r.data; },
     async deleteManualSettlement(id){ const r=await db.rpc('importb2b_delete_manual_settlement',{p_settlement_id:id});assert(r);return r.data; },
     async deleteManualReceivable(id){ const r=await db.rpc('importb2b_delete_manual_receivable',{p_receivable_id:id});assert(r);return r.data; },
-    async recordReceivablePayment(id,amount,method,holder,rate,requestId){ const r=await db.rpc('importb2b_collect_receivable_currency',{p_id:id,p_amount:Number(amount),p_method:method,p_holder:holder,p_rate:rate,p_request_id:requestId});assert(r);return r.data; },
+    async recordReceivablePayment(id,amount,method,holder,rate,requestId,commissionPercent=0,comment=null){ const r=await db.rpc('importb2b_collect_receivable_commission',{p_id:id,p_amount:Number(amount),p_method:method,p_holder:holder,p_rate:rate,p_request_id:requestId,p_commission_percent:commissionPercent,p_comment:comment});assert(r);return r.data; },
     async linkSettlementSale(settlementId,saleId){ const r=await db.rpc('importb2b_link_settlement_to_sale',{p_settlement_id:settlementId,p_sale_id:saleId});assert(r);return r.data; },
     async linkReceivableSale(receivableId,saleId){ const r=await db.rpc('importb2b_link_receivable_to_sale',{p_receivable_id:receivableId,p_sale_id:saleId});assert(r);return r.data; },
     async assignMovementHolder(movementId,holder){ const r=await db.rpc('importb2b_assign_movement_holder',{p_movement_id:movementId,p_holder:holder});assert(r);return r.data; },
@@ -723,6 +723,7 @@
       }
       return {movements,settlements,receivables,quote:(q.data||[])[0]||null,audit:a.data||[],sales:sales.data||[],balances,income,expense,net:income-expense};
     },
+    async receivable(id){const r=await db.from('importb2b_receivable_control').select('*').eq('id',id).single();assert(r);return r.data;},
     async receivablePayments(id){ const r=await db.from('receivable_payments').select('*').eq('receivable_id',id).order('created_at',{ascending:false});assert(r);return r.data||[]; },
     async recentFinance(limit=250){ return this.financeData(limit); }
   };

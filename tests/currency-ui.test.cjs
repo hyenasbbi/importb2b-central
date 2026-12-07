@@ -8,7 +8,7 @@ function setup(target,options){
   const nodes=new Map();
   const $=key=>{if(!nodes.has(key))nodes.set(key,{value:'',innerHTML:'',classList:{toggle(name,state){this[name]=state;}}});return nodes.get(key);};
   $('#pAmount').value=String(target);$('#pMethod').value='transferencia';$('#pHolder').value='nahuel';$('#pRate').value='1500';
-  const context=vm.createContext({$,Number,Math,target,options});
+  const context=vm.createContext({$,Number,Math,target,options,number:String});
   vm.runInContext(helper+'\nthis.state=bindCurrencyPayment("p",target,options);',context);
   return {$,state:context.state};
 }
@@ -42,4 +42,26 @@ test('batch action appears for pending units but not completed or historical sto
  assert.match(renderOrder({}),/receive-order-batch/);
  assert.doesNotMatch(renderOrder({items:[{quantity:2,received_quantity:2}]}),/receive-order-batch/);
  assert.doesNotMatch(renderOrder({items:[{quantity:2,received_quantity:0,stock_link_status:'historical'}]}),/receive-order-batch/);
+});
+
+test('optional ten percent commission settles 60000 while showing a 54000 net',()=>{
+ const {$,state}=setup(60000,{commission:true});assert.equal(state().commission.percent,0);assert.equal(state().commission.net,60000);
+ $('#rcCommissionEnabled').checked=true;$('#rcCommissionPercent').value='10';$('#rcCommissionEnabled').onchange();
+ assert.equal(state().valid,true);assert.equal(state().commission.feeArs,6000);assert.equal(state().commission.netArs,54000);
+ assert.match($('#pPreview').innerHTML,/54\.000,00/);assert.match($('#pPreview').innerHTML,/6\.000,00/);assert.match($('#pPreview').innerHTML,/no genera otro egreso/);
+ assert.match($('#pAmountLabel span').textContent,/Monto bruto/);
+ $('#pAmount').value='30000';$('#pAmount').oninput();assert.equal(state().commission.netArs,27000);assert.match($('#pPreview').innerHTML,/30\.000,00/);
+ $('#rcCommissionEnabled').checked=false;$('#rcCommissionEnabled').onchange();assert.equal(state().commission.netArs,30000);assert.equal(state().commission.percent,0);
+});
+test('USDT commission preserves the selected currency and invalid rates are rejected',()=>{
+ const {$,state}=setup(60000,{commission:true});$('#pMethod').value='usdt';$('#pMethod').onchange();
+ $('#rcCommissionEnabled').checked=true;$('#rcCommissionPercent').value='10';$('#rcCommissionEnabled').onchange();
+ assert.equal(state().amount,40);assert.equal(state().commission.fee,4);assert.equal(state().commission.net,36);assert.equal(state().commission.netArs,54000);assert.match($('#pPreview').innerHTML,/36 USDT/);
+ for(const percent of ['100','-1','NaN']){$('#rcCommissionPercent').value=percent;assert.equal(state().valid,false);}
+});
+test('history distinguishes net received, commission and debt applied',()=>{
+ const start=app.indexOf('  function receivablePaymentDetail('),end=app.indexOf('  async function openReceivableHistory(',start);
+ const c=vm.createContext({esc:String,number:String,safeDate:String,financeAuthorBadge:()=>'<span>Nahuel</span>'});
+ vm.runInContext(helper+app.slice(start,end)+"this.html=receivablePaymentDetail({payment_method:'transferencia',amount:60000,ars_equivalent:60000,commission_percent:10,commission_ars:6000,net_amount:54000,net_ars:54000,commission_beneficiary:'Revendedor Emi'});",c);
+ assert.match(c.html,/Neto recibido/);assert.match(c.html,/54\.000,00/);assert.match(c.html,/60\.000,00/);assert.match(c.html,/6\.000,00/);assert.match(c.html,/Revendedor Emi/);
 });

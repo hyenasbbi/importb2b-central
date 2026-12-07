@@ -1,0 +1,42 @@
+-- Atomic commission collections; test data is always rolled back.
+begin;
+select set_config('request.jwt.claim.sub','9503c97f-e84e-467c-b22e-14745e6f62d9',true);
+set local role authenticated;
+do $$
+declare rid uuid; pid uuid; mid uuid; req uuid:=gen_random_uuid(); result uuid; n integer;
+begin
+ insert into public.receivables(client_name,total_amount,created_by) values('QA commission rollback',60000,auth.uid()) returning id into rid;
+ begin perform public.importb2b_collect_receivable_commission(rid,65000,'transferencia','nahuel',null,gen_random_uuid(),10,null);raise exception 'QA: gross overpayment accepted';exception when raise_exception then if sqlerrm not like 'El equivalente%' then raise;end if;end;
+ begin perform public.importb2b_collect_receivable_commission(rid,60000,'transferencia','nahuel',null,gen_random_uuid(),100,null);raise exception 'QA: 100 percent accepted';exception when raise_exception then if sqlerrm not like 'La comisión debe%' then raise;end if;end;
+ begin perform public.importb2b_collect_receivable_commission(rid,60000,'transferencia','nahuel',null,gen_random_uuid(),-1,null);raise exception 'QA: negative accepted';exception when raise_exception then if sqlerrm not like 'La comisión debe%' then raise;end if;end;
+ begin perform public.importb2b_collect_receivable_commission(rid,60000,'transferencia','nahuel',null,gen_random_uuid(),'NaN',null);raise exception 'QA: NaN accepted';exception when raise_exception then if sqlerrm not like 'La comisión debe%' then raise;end if;end;
+ if exists(select 1 from public.receivable_payments where receivable_id=rid) then raise exception 'QA: invalid inputs left records';end if;
+ pid:=public.importb2b_collect_receivable_commission(rid,60000,'transferencia','nahuel',null,req,10,'Comisión acordada');
+ if not exists(select 1 from public.receivables where id=rid and pending_amount=0 and paid_amount=60000 and status='paid') then raise exception 'QA: gross amount not applied to debt';end if;
+ select movement_id into mid from public.receivable_payments where id=pid;
+ if not exists(select 1 from public.receivable_payments where id=pid and amount=60000 and commission_amount=6000 and commission_ars=6000 and net_amount=54000 and net_ars=54000 and commission_note='Comisión acordada') then raise exception 'QA: payment breakdown wrong';end if;
+ if not exists(select 1 from public.movements where id=mid and amount=54000 and ars_equivalent=54000 and currency='ARS' and transfer_holder='nahuel') then raise exception 'QA: finance did not receive net';end if;
+ select count(*) into n from public.movements where source_type='receivable' and source_id=rid;
+ if n<>1 then raise exception 'QA: commission deducted twice';end if;
+ if not exists(select 1 from public.audit_log where entity_type='receivable' and entity_id=rid and actor_id=auth.uid() and new_data->>'event'='receivable_commission_collection' and (new_data->>'commission_ars')::numeric=6000) then raise exception 'QA: missing audit';end if;
+ if public.importb2b_collect_receivable_commission(rid,60000,'transferencia','nahuel',null,req,10,'Comisión acordada')<>pid then raise exception 'QA: replay not idempotent';end if;
+ begin perform public.importb2b_collect_receivable_commission(rid,60000,'transferencia','nahuel',null,req,15,'Comisión acordada');raise exception 'QA: modified replay accepted';exception when raise_exception then if sqlerrm not like 'El identificador%' then raise;end if;end;
+ select count(*) into n from public.movements where source_type='receivable' and source_id=rid;
+ if n<>1 then raise exception 'QA: retry duplicated income';end if;
+ insert into public.receivables(client_name,total_amount,created_by) values('QA partial commission rollback',60000,auth.uid()) returning id into rid;
+ perform public.importb2b_collect_receivable_commission(rid,30000,'efectivo','esteban',null,gen_random_uuid(),10,null);
+ if not exists(select 1 from public.receivables where id=rid and pending_amount=30000 and status='partial') then raise exception 'QA: partial balance wrong';end if;
+ perform public.importb2b_collect_receivable_currency(rid,30000,'efectivo','esteban',null,gen_random_uuid());
+ if (select sum(ars_equivalent) from public.movements where source_type='receivable' and source_id=rid)<>57000 then raise exception 'QA: commission leaked into other payment';end if;
+ insert into public.receivables(client_name,total_amount,created_by) values('QA USDT commission rollback',60000,auth.uid()) returning id into rid;
+ pid:=public.importb2b_collect_receivable_commission(rid,40,'usdt','esteban',1500,gen_random_uuid(),10,null);
+ if not exists(select 1 from public.receivable_payments where id=pid and amount=40 and commission_amount=4 and commission_ars=6000 and net_amount=36 and net_ars=54000 and usdt_holder='esteban') then raise exception 'QA: USDT commission wrong';end if;
+ if not exists(select 1 from public.movements m join public.receivable_payments p on p.movement_id=m.id where p.id=pid and m.currency='USDT' and m.amount=36 and m.ars_equivalent=54000 and m.quote_ars=1500) then raise exception 'QA: USDT net movement wrong';end if;
+ insert into public.receivables(client_name,total_amount,created_by) values('QA rounding rollback',100,auth.uid()) returning id into rid;
+ pid:=public.importb2b_collect_receivable_commission(rid,0.0123,'usdt','nahuel',1379.99,gen_random_uuid(),12.34,null);
+ if not exists(select 1 from public.receivable_payments where id=pid and commission_amount=0.0015 and commission_ars=2.07 and net_amount=0.0108 and net_ars=14.90) then raise exception 'QA: rounding drift';end if;
+ perform set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+ begin perform public.importb2b_collect_receivable_commission(rid,10,'efectivo','nahuel',null,gen_random_uuid(),10,null);raise exception 'QA: unauthorized collection accepted';exception when raise_exception then if sqlerrm not like 'Cuenta no disponible%' then raise;end if;end;
+end $$;
+rollback;
+select 'PASS: gross debt settlement, net cash, optional and partial commission, USDT, rounding, audit, replay protection, invalid input and access control' as result;
