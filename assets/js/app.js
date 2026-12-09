@@ -45,11 +45,26 @@
   let pdfSelected=new Set();
   let pdfWholesaleTier='6';
   const pdfTierLabels = {unit:'Unitario', 6:'x6', 12:'x12', 36:'x36', all:'Todas'};
-  const pdfPriceColumns = choice => choice === 'all' ? ['unit','6','12','36'] : [choice];
-  function pdfPrice(variant, tier) {
+  const pdfPriceColumns = choice => {
+    const key=String(choice);
+    if(!Object.hasOwn(pdfTierLabels,key))throw new Error('Elegí una lista de precios válida.');
+    return key === 'all' ? ['unit','6','12','36'] : [key];
+  };
+  function pdfPriceValue(variant, tier) {
     const price = tier === 'unit' ? Number(variant.price_ars)
       : Number(variant.wholesale_tiers?.['wholesale_'+tier+'_ars']) || Number(variant.wholesale_price_ars);
-    return price > 0 ? money(price) : 'Consultar';
+    return Number.isFinite(price)&&price>0 ? price : null;
+  }
+  function pdfPrice(variant, tier) {
+    const price=pdfPriceValue(variant,tier);
+    return price===null ? 'Consultar' : money(price);
+  }
+  function pdfProductPrices(product,tier){
+    return pdfPriceColumns(tier).map(key=>{
+      const values=product.variants.map(v=>pdfPriceValue(v,key)),prices=values.filter(x=>x!==null);
+      const from=prices.length&&new Set(values).size>1?'Desde ':'';
+      return `<span><small>${pdfTierLabels[key]}</small><strong>${prices.length?from+money(Math.min(...prices)):'Consultar'}</strong></span>`;
+    }).join('');
   }
   let wholesaleSearch='';
   let wholesaleCategory='';
@@ -963,13 +978,13 @@ El stock y el historial se conservan.`))return;
     content.innerHTML=`<div class="module-switch"><button data-combined-view="wholesale">Mayorista</button><button class="active" data-combined-view="pdfs">PDF Catálogos</button></div>
       <div class="pdf-builder-head card">
         <div>
-          <span class="eyebrow">GENERADOR AUTOMÁTICO · 6.5</span>
+          <span class="eyebrow">GENERADOR DE CATÁLOGOS</span>
           <h3>PDF desde Stock Central</h3>
-          <p class="muted">La lista mayorista sin fotos incluye los productos marcados o, si no marcás ninguno, todos los visibles. Los catálogos con fotos requieren una selección. Podés filtrar, seleccionar por categoría y exportar sin tocar el stock real.</p>
+          <p class="muted">La lista mayorista sin fotos incluye los productos marcados o, si no marcás ninguno, todos los visibles. Los catálogos con fotos requieren una selección. La lista de precios elegida se aplica a todos los PDF, con o sin fotos.</p>
         </div>
         <div class="pdf-head-actions">
-          <button id="pdfClient" class="btn primary" ${selectedTotal?'':'disabled'}>PDF Clientes · ${selectedTotal}</button>
-          <button id="pdfReseller" class="btn ghost" ${selectedTotal?'':'disabled'}>PDF Revendedores · ${selectedTotal}</button><button id="pdfWholesaleList" class="btn primary" ${rows.length?'':'disabled'}>Compartir lista sin fotos · ${selectedTotal||rows.length}</button><button id="pdfWholesale" class="btn ghost" ${selectedTotal?'':'disabled'}>Mayorista con fotos · ${selectedTotal}</button><label>Aumento por unidad en el enlace ($)<input id="resellerMarkup" type="number" min="0" max="100000000" step="0.01" value="0" placeholder="Ej. 5000"><small class="muted">Se suma al precio original de cada variante. Solo afecta al nuevo enlace.</small></label><button id="resellerWeb" class="btn primary">Crear enlace web · 7 días</button><button id="resellerManage" class="btn ghost">Administrar enlaces</button>
+          <button id="pdfClient" class="btn primary" ${selectedTotal?'':'disabled'}>PDF Clientes · ${pdfTierLabels[pdfWholesaleTier]} · ${selectedTotal}</button>
+          <button id="pdfReseller" class="btn ghost" ${selectedTotal?'':'disabled'}>PDF Revendedores · ${pdfTierLabels[pdfWholesaleTier]} · ${selectedTotal}</button><button id="pdfWholesaleList" class="btn primary" ${rows.length?'':'disabled'}>Compartir lista sin fotos · ${pdfTierLabels[pdfWholesaleTier]} · ${selectedTotal||rows.length}</button><button id="pdfWholesale" class="btn ghost" ${selectedTotal?'':'disabled'}>Mayorista con fotos · ${pdfTierLabels[pdfWholesaleTier]} · ${selectedTotal}</button><label>Aumento por unidad en el enlace ($)<input id="resellerMarkup" type="number" min="0" max="100000000" step="0.01" value="0" placeholder="Ej. 5000"><small class="muted">Se suma al precio original de cada variante. Solo afecta al nuevo enlace.</small></label><button id="resellerWeb" class="btn primary">Crear enlace web · 7 días</button><button id="resellerManage" class="btn ghost">Administrar enlaces</button>
         </div>
       </div>
       <div class="pdf-builder-grid">
@@ -979,7 +994,7 @@ El stock y el historial se conservan.`))return;
           <label>Talle<select id="pdfSize"><option value="">Todos los talles</option>${sizes.map(size=>`<option value="${esc(size)}" ${pdfSize===size?'selected':''}>${esc(size)}</option>`).join('')}</select></label>
           <label class="check"><input id="pdfOnlyStock" type="checkbox" ${pdfOnlyStock?'checked':''}> Solo productos con stock</label>
           <label class="check"><input id="pdfExactStock" type="checkbox" ${pdfExactStock?'checked':''}> Mostrar cantidad exacta</label>
-          <label>Lista de precios<select id="pdfWholesaleTier">${['unit','6','12','36','all'].map(key=>`<option value="${key}" ${pdfWholesaleTier===key?'selected':''}>${pdfTierLabels[key]}</option>`).join('')}</select></label>
+          <label>Lista de precios<select id="pdfWholesaleTier">${['unit','6','12','36','all'].map(key=>`<option value="${key}" ${pdfWholesaleTier===key?'selected':''}>${key==='all'?'Todas: unitario + x6 + x12 + x36':pdfTierLabels[key]}</option>`).join('')}</select><small id="pdfPriceSummary" class="muted" aria-live="polite">Todos los PDF incluirán: ${pdfPriceColumns(pdfWholesaleTier).map(key=>pdfTierLabels[key]).join(' · ')}. Precios por unidad.</small></label>
           <label>Título<input id="pdfTitle" value="${esc(pdfTitle)}"></label>
           <label>Subtítulo<input id="pdfSubtitle" value="${esc(pdfSubtitle)}"></label>
 
@@ -1003,13 +1018,12 @@ El stock y el historial se conservan.`))return;
           <div class="pdf-product-list">
             ${rows.map(p=>{
               const av=p.variants.reduce((a,v)=>a+Number(v.stock?.available||0),0);
-              const prices=p.variants.map(v=>Number(v.price_ars||0)).filter(Boolean);
               const checked=pdfSelected.has(p.id);
               return `<label class="pdf-product-row ${checked?'selected':''}">
                 <input class="pdf-product-check" data-id="${p.id}" type="checkbox" ${checked?'checked':''}>
                 <span class="pdf-product-thumb">${p.pdf_image_url?`<img src="${esc(p.pdf_image_url)}" alt="">`:'<i>IB</i>'}</span>
                 <span class="grow"><b>${esc(p.name)}</b><small>${esc(p.category||'Sin categoría')} · ${number(av)} disponibles · ${p.variants.length} variantes · ${esc(p.variants.map(v=>v.variant_name||'Única').join(', '))}</small></span>
-                <strong>${prices.length?money(Math.min(...prices)):'—'}</strong>
+                <span class="pdf-product-prices" data-pdf-prices="${p.id}">${pdfProductPrices(p,pdfWholesaleTier)}</span>
               </label>`
             }).join('')||'<div class="empty">No hay productos con estos filtros.</div>'}
           </div>
@@ -1023,11 +1037,11 @@ El stock y el historial se conservan.`))return;
       $('#pdfSelectedMeta').textContent=`${visible} visibles de ${rows.length} · ${total} total`;
       $('#pdfClient').disabled=!total;
       $('#pdfReseller').disabled=!total;
-      $('#pdfWholesaleList').textContent=`Compartir lista sin fotos · ${total||rows.length}`;
+      $('#pdfWholesaleList').textContent=`Compartir lista sin fotos · ${pdfTierLabels[pdfWholesaleTier]} · ${total||rows.length}`;
       $('#pdfWholesale').disabled=!total;
-      $('#pdfClient').textContent=`PDF Clientes · ${total}`;
-      $('#pdfReseller').textContent=`PDF Revendedores · ${total}`;
-      $('#pdfWholesale').textContent=`PDF Mayorista · ${total}`;
+      $('#pdfClient').textContent=`PDF Clientes · ${pdfTierLabels[pdfWholesaleTier]} · ${total}`;
+      $('#pdfReseller').textContent=`PDF Revendedores · ${pdfTierLabels[pdfWholesaleTier]} · ${total}`;
+      $('#pdfWholesale').textContent=`Mayorista con fotos · ${pdfTierLabels[pdfWholesaleTier]} · ${total}`;
     };
 
     $('#pdfSearch').addEventListener('input',e=>{pdfSearch=e.target.value;$('#globalSearch').value=pdfSearch;renderPdfBuilder()});
@@ -1038,7 +1052,11 @@ El stock y el historial se conservan.`))return;
     if(focused==='pdfSearch'){const input=$('#pdfSearch');input.focus({preventScroll:true});if(caret!=null)input.setSelectionRange(caret,caret)}
     $('#pdfCategory').addEventListener('change',e=>{pdfCategory=e.target.value;renderPdfBuilder()});
     $('#pdfOnlyStock').addEventListener('change',e=>{pdfOnlyStock=e.target.checked;renderPdfBuilder()});
-    $('#pdfWholesaleTier').addEventListener('change',e=>{pdfWholesaleTier=e.target.value;});
+    $('#pdfWholesaleTier').addEventListener('change',e=>{
+      pdfWholesaleTier=e.target.value;syncSelectionUi();
+      $('#pdfPriceSummary').textContent='Todos los PDF incluirán: '+pdfPriceColumns(pdfWholesaleTier).map(key=>pdfTierLabels[key]).join(' · ')+'. Precios por unidad.';
+      document.querySelectorAll('[data-pdf-prices]').forEach(el=>{const product=rows.find(p=>p.id===el.dataset.pdfPrices);if(product)el.innerHTML=pdfProductPrices(product,pdfWholesaleTier)});
+    });
     document.querySelectorAll('.pdf-product-check').forEach(x=>x.addEventListener('change',()=>{
       x.checked?pdfSelected.add(x.dataset.id):pdfSelected.delete(x.dataset.id);
       x.closest('.pdf-product-row')?.classList.toggle('selected',x.checked);
@@ -1048,22 +1066,24 @@ El stock y el historial se conservan.`))return;
     $('#pdfClear').addEventListener('click',()=>{pdfSelected.clear();renderPdfBuilder()});
     $('#resellerWeb').addEventListener('click',async()=>{const markup=Number($('#resellerMarkup').value);if(!Number.isFinite(markup)||markup<0||markup>100000000)return alert('Ingresá un aumento válido, desde $0.');const selected=all.filter(p=>pdfSelected.has(p.id));if(!selected.length)return alert('Seleccioná productos de las categorías que querés compartir.');const cats=[...new Set(selected.map(p=>p.category).filter(Boolean))];if(!cats.length)return alert('No hay categorías seleccionadas.');if(!confirm('Crear un enlace por 7 días con estas categorías completas: '+cats.join(', ')+'. Aumento por unidad: '+money(markup)+'?'))return;try{const {data,error}=await window.db.rpc('reseller_link_create_priced',{p_categories:cats,p_markup:markup});if(error)throw error;const url=new URL('/revendedores.html',location.origin);url.searchParams.set('t',data.token);await navigator.clipboard.writeText(url.href).catch(()=>{});prompt('Enlace creado por 7 días. Copialo para compartir:',url.href);renderPdfBuilder()}catch(e){alert('No se pudo crear el enlace: '+e.message)}});
     $('#resellerManage').addEventListener('click',async()=>{const {data,error}=await window.db.rpc('reseller_link_list');if(error)return alert(error.message);const active=(data||[]).filter(x=>!x.revoked_at&&new Date(x.expires_at)>new Date());if(!active.length)return alert('No hay enlaces activos.');const msg=active.map((x,i)=>[i+1,x.categories.join(' + '),'Vence '+new Date(x.expires_at).toLocaleString('es-AR')].join(' · ')).join('\n');const n=prompt('Enlaces activos:\n'+msg+'\n\nIngresá el número para desactivar uno, o cancelá.');if(!n)return;const item=active[Number(n)-1];if(!item)return alert('Número inválido');if(!confirm('¿Desactivar este enlace ahora?'))return;const result=await window.db.rpc('reseller_link_revoke',{p_id:item.id});alert(result.error?'Error: '+result.error.message:'Enlace desactivado')});
-    $('#pdfClient').addEventListener('click',()=>generateStockPdf(rows.filter(x=>pdfSelected.has(x.id)),{mode:'client',exactStock:$('#pdfExactStock').checked,title:$('#pdfTitle').value.trim()||'CATÁLOGO IMPORTB2B',subtitle:$('#pdfSubtitle').value.trim()}));
-    $('#pdfReseller').addEventListener('click',()=>generateStockPdf(rows.filter(x=>pdfSelected.has(x.id)),{mode:'reseller',exactStock:$('#pdfExactStock').checked,title:'CATÁLOGO · LISTA DE PRECIOS',subtitle:'Productos disponibles · Precios de venta'}));
+    const exportWithPhotos=mode=>generateStockPdf(rows.filter(x=>pdfSelected.has(x.id)),{mode,wholesaleTier:pdfWholesaleTier,exactStock:$('#pdfExactStock').checked,title:mode==='client'?$('#pdfTitle').value.trim()||'CATÁLOGO IMPORTB2B':mode==='reseller'?'CATÁLOGO · LISTA DE PRECIOS':'CATÁLOGO MAYORISTA',subtitle:$('#pdfSubtitle').value.trim()});
+    $('#pdfClient').addEventListener('click',()=>exportWithPhotos('client'));
+    $('#pdfReseller').addEventListener('click',()=>exportWithPhotos('reseller'));
     $('#pdfWholesaleList').addEventListener('click', async event => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
         const marked = rows.filter(product => pdfSelected.has(product.id));
+        const tier=pdfWholesaleTier;
         const settings = await DB.catalogSettings();
-        await shareWholesaleList(marked.length ? marked : rows, pdfWholesaleTier, settings.whatsapp_number);
+        await shareWholesaleList(marked.length ? marked : rows, tier, settings.whatsapp_number);
       } catch (error) {
         if (error.name !== 'AbortError') alert(error.message);
       } finally {
         button.disabled = false;
       }
     });
-    $('#pdfWholesale').addEventListener('click',()=>generateStockPdf(rows.filter(x=>pdfSelected.has(x.id)),{mode:'wholesale',wholesaleTier:pdfWholesaleTier,exactStock:$('#pdfExactStock').checked,title:'CATÁLOGO MAYORISTA',subtitle:`${pdfTierLabels[pdfWholesaleTier]} · ${$('#pdfSubtitle').value.trim()}`}));
+    $('#pdfWholesale').addEventListener('click',()=>exportWithPhotos('wholesale'));
 
   }
 
@@ -1078,7 +1098,7 @@ El stock y el historial se conservan.`))return;
       doc.setFontSize(15);
       doc.text('IMPORTB2B | Lista de precios mayoristas',14,18);
       doc.setFontSize(10);
-      doc.text('Lista '+pdfTierLabels[tier]+' · Precios por unidad en pesos argentinos',14,26);
+      doc.text(pdfPriceColumns(tier).map(key=>pdfTierLabels[key]).join(' / ')+' · Precios por unidad en ARS',14,26);
       doc.setFont('helvetica','normal');
       doc.textWithLink('Pedí el catálogo con fotos por WhatsApp: '+whatsapp,14,34,{
         url:'https://wa.me/'+digits+'?text='+encodeURIComponent('Hola, quiero la lista mayorista con fotos.')
@@ -1111,6 +1131,8 @@ El stock y el historial se conservan.`))return;
   }
 
   async function generateStockPdf(products,opts){
+    opts={...opts,wholesaleTier:opts.wholesaleTier??'unit'};
+    const priceList=pdfPriceColumns(opts.wholesaleTier).map(key=>pdfTierLabels[key]).join('-');
     if(!products.length)return alert('Seleccioná al menos un producto.');
     if(!window.jspdf?.jsPDF)return alert('No se pudo cargar el generador PDF.');
     const usable=products.map(p=>({...p,variants:p.variants.filter(v=>!pdfOnlyStock||Number(v.stock?.available||0)>0)})).filter(p=>p.variants.length);
@@ -1140,7 +1162,7 @@ El stock y el historial se conservan.`))return;
     const date=new Date().toISOString().slice(0,10);
     pdfProgress.textContent='Guardando PDF…';
     await new Promise(resolve=>setTimeout(resolve,60));
-    doc.save(`${opts.mode==='client'?'IMPORTB2B':opts.mode==='reseller'?'Catalogo-Lista-de-Precios':`IMPORTB2B-Lista-${pdfTierLabels[opts.wholesaleTier]}`}-${date}.pdf`);
+    doc.save(`${opts.mode==='reseller'?'Catalogo':'IMPORTB2B'}-Lista-${priceList}-${date}.pdf`);
     }catch(error){console.error('Error generando PDF',error);alert('No se pudo completar el PDF: '+(error?.message||'Error inesperado'));}
     finally{pdfProgress.remove();}
   }
@@ -1173,7 +1195,7 @@ El stock y el historial se conservan.`))return;
     let yy=y+100;
     doc.setDrawColor(72,75,80);doc.line(x+6,yy-4,x+w-6,yy-4);
     doc.setFont('helvetica','bold');doc.setFontSize(7);doc.setTextColor(180,183,188);
-    const columns = opts.mode === 'wholesale' ? pdfPriceColumns(opts.wholesaleTier) : ['unit'];
+    const columns = pdfPriceColumns(opts.wholesaleTier??'unit');
     const stockX = columns.length > 1 ? x+48 : x+w*.57;
     const priceX = i => x+w-6-(columns.length-1-i)*26;
     doc.text('VARIANTE',x+6,yy); doc.text('STOCK',stockX,yy);
@@ -1214,59 +1236,10 @@ El stock y el historial se conservan.`))return;
     doc.setDrawColor(237,28,36);doc.setLineWidth(1.4);doc.line(76,148,134,148);
     doc.setFont('helvetica','normal');doc.setFontSize(12);doc.setTextColor(205,209,214);
     doc.text(opts.subtitle||'Stock disponible',105,164,{align:'center'});
-    doc.setFontSize(9);doc.setTextColor(130,137,144);doc.text(`${count} productos seleccionados · ${new Date().toLocaleDateString('es-AR')}`,105,178,{align:'center'});
+    doc.setFontSize(10);doc.text('Precios por unidad en ARS: '+pdfPriceColumns(opts.wholesaleTier??'unit').map(key=>pdfTierLabels[key]).join(' / '),105,178,{align:'center'});
+    doc.setFontSize(9);doc.setTextColor(130,137,144);doc.text(`${count} productos seleccionados · ${new Date().toLocaleDateString('es-AR')}`,105,190,{align:'center'});
     doc.setDrawColor(55,60,66);doc.line(62,265,148,265);
     doc.setTextColor(245,245,245);doc.setFont('helvetica','bold');doc.setFontSize(8);doc.text(opts.mode==='client'?'IMPORTB2B · STOCK ACTUALIZADO':opts.mode==='reseller'?'LISTA DE PRECIOS · STOCK ACTUALIZADO':`IMPORTB2B · LISTA ${pdfTierLabels[opts.wholesaleTier]}`,105,275,{align:'center'});
-  }
-
-  async function drawPdfProduct(doc,p,opts,index,total,logo){
-    doc.setFillColor(15,17,19);doc.rect(0,0,210,297,'F');
-
-    if(logo)addPdfLogo(doc,logo,16,10,38,14);
-    doc.setTextColor(237,28,36);doc.setFontSize(8);doc.setFont('helvetica','bold');
-    doc.text((p.category||'PRODUCTO').toUpperCase(),194,18,{align:'right'});
-
-    doc.setTextColor(255,255,255);doc.setFontSize(21);doc.setFont('helvetica','bold');
-    const title=doc.splitTextToSize(p.name,178);doc.text(title,16,38);
-
-    const imageY=56;
-    if(p.pdf_image_url){
-      const img=await imageToData(p.pdf_image_url).catch(()=>null);
-      if(img){
-        try{
-          doc.setFillColor(8,9,10);doc.roundedRect(16,imageY,178,98,2,2,'F');
-          doc.addImage(img,'JPEG',21,imageY+5,168,88,undefined,'FAST');
-        }catch{}
-      }
-    }else{
-      doc.setDrawColor(55,58,61);doc.rect(16,imageY,178,98);
-      doc.setTextColor(100,103,106);doc.setFontSize(14);doc.text('SIN FOTO',105,imageY+51,{align:'center'});
-    }
-
-    let y=170;
-    doc.setTextColor(255,255,255);doc.setFontSize(9);doc.setFont('helvetica','bold');
-    doc.text('VARIANTE',16,y);doc.text('STOCK',125,y);doc.text(opts.mode==='reseller'?`MAYORISTA ${opts.wholesaleTier||6}+`:'PRECIO',194,y,{align:'right'});
-    y+=4;doc.setDrawColor(65,68,72);doc.line(16,y,194,y);y+=8;
-
-    for(const v of p.variants.slice(0,11)){
-      const tier=Number(opts.wholesaleTier||6);
-      const tierPrice=v.wholesale_tiers?.[`wholesale_${tier}_ars`];
-      const price=opts.mode==='reseller'?Number(tierPrice||v.wholesale_price_ars||v.price_ars||0):Number(v.price_ars||0);
-      const av=Number(v.stock?.available||0);
-      doc.setTextColor(235,237,239);doc.setFont('helvetica','normal');doc.setFontSize(8.5);
-      doc.text(String(v.variant_name||'Única').slice(0,46),16,y);
-      doc.setTextColor(av>0?120:170,av>0?220:170,av>0?155:170);
-      doc.text(opts.exactStock?`${number(av)} u.`:(av>0?'Disponible':'Sin stock'),125,y);
-      doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');
-      doc.text(price?money(price):'Consultar',194,y,{align:'right'});y+=9;
-    }
-    if(p.variants.length>11){doc.setFont('helvetica','normal');doc.setTextColor(160,164,168);doc.text(`+ ${p.variants.length-11} variantes adicionales`,16,y)}
-
-    doc.setDrawColor(237,28,36);doc.line(16,276,194,276);
-    doc.setFontSize(7.5);doc.setTextColor(160,164,168);doc.text(`${index} / ${total}`,194,284,{align:'right'});
-    if(opts.mode==='client'){
-      doc.setTextColor(235,235,235);doc.setFont('helvetica','bold');doc.text('IMPORTB2B',16,284);
-    }
   }
 
   async function loadPdfLogo(url){
